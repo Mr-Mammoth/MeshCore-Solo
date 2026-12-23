@@ -83,6 +83,12 @@ public:
   int render(DisplayDriver& display) override {
     display.setTextSize(1);
     display.setColor(UIColor::primary_txt);
+#ifdef CRUMB_TITLES
+    if (!_acc.collapsed(_acc.selected().sec)) {
+      headerPath().add(TR("Tools"));
+      drawScreenHeader(display, i18n::tr(SECTIONS[_acc.selected().sec].name));
+    } else
+#endif
     drawScreenHeader(display, TR("Tools"));
 
     const int cw = display.getCharWidth();
@@ -100,6 +106,9 @@ public:
         drawRowSelection(display, y, sel, reserve);
         display.setCursor(2 + 2 * cw, y);
         display.print(i18n::tr(SECTIONS[sec].tools[item].label));
+#ifdef CRUMB_TITLES
+        display.drawTextRightAlign(display.width() - 2 - reserve, y, ">");   // it opens a screen, as on Home
+#endif
       });
     return 500;
   }

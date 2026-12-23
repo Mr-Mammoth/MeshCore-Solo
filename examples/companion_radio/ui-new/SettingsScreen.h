@@ -725,8 +725,15 @@ public:
       return _kb->render(display);
     }
 
-    if (_scope_mgmt_active) return renderScopeMgmt(display);
+    if (_scope_mgmt_active) { headerPath().add(TR("Settings")); return renderScopeMgmt(display); }
 
+#ifdef CRUMB_TITLES
+    // Inside an open section its name is the title, after "Settings".
+    if (!_acc.collapsed(_acc.selected().sec)) {
+      headerPath().add(TR("Settings"));
+      drawScreenHeader(display, sectionName(_sec_header[_acc.selected().sec]));
+    } else
+#endif
     drawScreenHeader(display, TR("Settings"));
 
     int mq_delay = 0;

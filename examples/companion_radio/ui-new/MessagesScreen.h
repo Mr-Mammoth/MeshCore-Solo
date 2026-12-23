@@ -644,13 +644,19 @@ class MessagesScreen : public UIScreen {
   // Whether the history shows each message whole (wrapped, a box as tall as
   // it needs) rather than as compact fixed boxes: on a screen of nine lines
   // or more (the e-ink panels either way up), not on a 7-line OLED.
-  static bool expandHistory(DisplayDriver& d) { return d.height() / d.getLineHeight() >= 9; }
+  // HISTORY_EXPAND_LINES: from how many lines (9) -- 8 for the 2.13" in the 9x15.
+#ifndef HISTORY_EXPAND_LINES
+  #define HISTORY_EXPAND_LINES 9
+#endif
+  static bool expandHistory(DisplayDriver& d) { return d.height() / d.getLineHeight() >= HISTORY_EXPAND_LINES; }
   // An expanded box's height: its header line, then `body` wrapped at the
   // width it's drawn in -- the bubble's own, inside `full_avail`.
   static int expandedBoxH(DisplayDriver& d, const char* body, int full_avail) {
     d.translateUTF8ToBlocks(s_wrap_trans, body, sizeof(s_wrap_trans));
-    int nl = FullscreenMsgView::wrapLines(d, s_wrap_trans, bubbleMaxW(d, full_avail) - 6, s_wrap_lines, 8);
-    return (1 + (nl > 0 ? nl : 1)) * d.getLineHeight() + 3;   // 2 px under the descenders
+    int nl = FullscreenMsgView::wrapLines(d, s_wrap_trans, bubbleMaxW(d, full_avail) - 6, s_wrap_lines, 8, s_wrap_hard);
+    const int lh = d.getLineHeight();
+    // The header line, then the body with its leading (MSG_LINE_GAP / MSG_PARA_GAP).
+    return lh + (nl > 0 ? msgLinesHeight(lh, s_wrap_hard, 0, nl) : lh) + 3;   // 2 px under the descenders
   }
   static BubbleBox computeBubbleBox(int full_avail, int max_w, bool outgoing, int header_w, int body_w) {
     int w = header_w > body_w ? header_w : body_w;
@@ -698,7 +704,7 @@ class MessagesScreen : public UIScreen {
     int body_w, nl = 0;
     if (expand) {
       display.translateUTF8ToBlocks(s_wrap_trans, body, sizeof(s_wrap_trans));
-      nl = FullscreenMsgView::wrapLines(display, s_wrap_trans, max_w - 6, s_wrap_lines, 8);
+      nl = FullscreenMsgView::wrapLines(display, s_wrap_trans, max_w - 6, s_wrap_lines, 8, s_wrap_hard);
       body_w = 0;
       for (int li = 0; li < nl; li++) { int w = display.getTextWidth(s_wrap_lines[li]); if (w > body_w) body_w = w; }
       body_w += 6;
@@ -727,7 +733,11 @@ class MessagesScreen : public UIScreen {
     // Ink is already LIGHT (unselected) or DARK (selected) from
     // drawHistRowFrame above, and nothing since has changed it.
     if (expand) {
-      for (int li = 0; li < nl; li++) { display.setCursor(box.x + 3, y + (li + 1) * lh + 1); display.print(s_wrap_lines[li]); }
+      int ly = y + lh + 1;
+      for (int li = 0; li < nl && ly + lh <= y + bh; li++) {   // a box cut to the list's height shows what fits
+        display.setCursor(box.x + 3, ly); display.print(s_wrap_lines[li]);
+        ly += msgLineStep(lh, s_wrap_hard, li);
+      }
     } else {
       // Suppress this row's own marquee while _ctx_menu (Path/Relayed by,
       // etc.) sits on top of it -- both would otherwise fight over
@@ -797,7 +807,7 @@ class MessagesScreen : public UIScreen {
   // current occupant, contact or channel.
   void buildSlotLabels() {
     NodePrefs* p = _task->getNodePrefs();
-    for (int s = 0; s < NodePrefs::FAVOURITES_COUNT; s++) {
+    for (int s = 0; s < NodePrefs::FAVOURITES_SHOWN; s++) {
       if (!p || _task->isFavouriteSlotEmpty(s)) {
         snprintf(_pin_slot_labels[s], sizeof(_pin_slot_labels[s]), TR("Slot %d: empty"), s + 1);
         continue;
@@ -847,7 +857,7 @@ class MessagesScreen : public UIScreen {
     }
     buildSlotLabels();
     _ctx_menu.begin(TR("Pick slot"), 3);
-    for (int s = 0; s < NodePrefs::FAVOURITES_COUNT; s++) _ctx_menu.addItem(_pin_slot_labels[s]);
+    for (int s = 0; s < NodePrefs::FAVOURITES_SHOWN; s++) _ctx_menu.addItem(_pin_slot_labels[s]);
     _pin_slot_ch_idx = -1;   // pinning a contact, not a channel
     _pin_picker_active = true;
   }
@@ -1253,9 +1263,15 @@ public:
     int n = 0;
     div_y = -1;
     for (int ii = 0; ii < max && (s + ii) < count; ii++) {
-      const int bh = boxH(s + ii);
-      const int box_top = cur_y - bh;
-      if (box_top < top) break;
+      int bh = boxH(s + ii);
+      int box_top = cur_y - bh;
+      if (box_top < top) {
+        // Taller than the whole list: the first box still shows, cut to the
+        // room there is (its body clipped; Enter opens it whole). Without this
+        // a long message left the list blank.
+        if (n > 0 || cur_y - top < 2 * lh) break;
+        box_top = top; bh = cur_y - top;
+      }
       ys[n] = box_top; hs[n] = bh; n++;
       cur_y = box_top - gap;
       if (s + ii == _new_idx && _new_idx + 1 < count) {

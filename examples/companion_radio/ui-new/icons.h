@@ -1571,7 +1571,11 @@ MINI_ICON(ICON_SPACE_R, 8,
 // text never runs under the scrollbar. Mirrors the column math below (5*scale
 // triangle + 1px gap).
 inline int scrollIndicatorColWidth(DisplayDriver& d) {
+#ifdef SCROLL_ARROWS
+  return 9 * miniIconScale(d) + 2;            // arrow (9*scale) + 2px gap
+#else
   return 3 * miniIconScale(d) + 2;            // thumb (3*scale) + 2px gap
+#endif
 }
 inline int scrollIndicatorReserve(DisplayDriver& d, int total, int visible) {
   return (total > visible) ? scrollIndicatorColWidth(d) : 0;
@@ -1610,7 +1614,21 @@ inline void drawScrollIndicatorPx(DisplayDriver& d, int right_x, int top_y, int 
   // than the old arrow-capped one, so rows keep 2 px more for text.
   const int s     = miniIconScale(d);
   const int bar_w = 3 * s;
+#ifdef SCROLL_ARROWS
+  // A solid arrow at the end there is more past: down at the bottom, up at
+  // the top. Its place stays when it goes, so the thumb doesn't jump.
+  const int x = right_x - 6 * s;
+  d.setColor(UIColor::primary_txt);
+  const int ah = 5 * s, ax = right_x - 9 * s;
+  for (int i = 0; i < 5; i++) {
+    if (scroll_px > 0)    d.fillRect(ax + (4 - i) * s, top_y + i * s, (2 * i + 1) * s, s);
+    if (scroll_px < span) d.fillRect(ax + i * s, top_y + track_h - ah + i * s, (9 - 2 * i) * s, s);
+  }
+  top_y += ah + 2 * s; track_h -= 2 * (ah + 2 * s);
+  if (track_h < 4 * s) return;
+#else
   const int x     = right_x - bar_w;
+#endif
   const int mid   = x + bar_w / 2;
 
   int thumb_h = (int)((long)track_h * view_px / total_px);
@@ -1767,6 +1785,43 @@ inline void drawPageDots(DisplayDriver& d, int x_right, int cy, int page, int pa
   }
 }
 
+// CRUMB_TITLES: the way to a screen, shown before its title ("Settings >
+// Display"). UITask starts it for each frame from the screen showing; a
+// screen with views of its own adds to it before drawing its header.
+struct HeaderPath {
+  char s[56] = "";
+  void set(const char* p) { snprintf(s, sizeof(s), "%s", p ? p : ""); }
+  void add(const char* p) {
+    const size_t n = strlen(s);
+    snprintf(s + n, sizeof(s) - n, "%s%s", n ? " > " : "", p);
+  }
+};
+inline HeaderPath& headerPath() { static HeaderPath p; return p; }
+
+// The path and the title as one line no wider than `avail`: the title stays
+// whole, the levels furthest up give way to "..".
+inline void crumbTitle(DisplayDriver& d, char* out, int n, const char* title, int avail) {
+  const char* p = headerPath().s;
+  const char* last = p;
+  for (const char* q = p; (q = strstr(q, " > ")) != nullptr; q += 3) last = q + 3;
+  if (!*p || !strcmp(last, title)) {   // the screen the path ends on
+    if (last == p) { snprintf(out, n, "%s", title); return; }
+    char up[56];
+    snprintf(up, sizeof(up), "%.*s", (int)(last - 3 - p), p);
+    snprintf(out, n, "%s > %s", up, title);
+    if (d.getTextWidth(out) > avail) snprintf(out, n, ".. > %s", title);
+    return;
+  }
+  snprintf(out, n, "%s > %s", p, title);
+  while (d.getTextWidth(out) > avail) {
+    p = strstr(p, " > ");
+    if (!p) { snprintf(out, n, ".. > %s", title); break; }
+    p += 3;
+    snprintf(out, n, ".. > %s > %s", p, title);
+  }
+  if (d.getTextWidth(out) > avail) snprintf(out, n, "%s", title);
+}
+
 // A screen's title bar: the title centred over the separator line, page
 // dots at the right when the screen has pages, and the ≡ hint when it has a
 // Hold-Enter menu (menu_open highlights it). A title too long to centre goes
@@ -1781,18 +1836,39 @@ inline void drawScreenHeader(DisplayDriver& d, const char* title, int page = -1,
   const int reserve = hint + dots;
   char buf[96];
   d.translateUTF8ToBlocks(buf, (title && title[0]) ? title : "", sizeof(buf));
+#ifdef CRUMB_TITLES
+  char full[160];
+  crumbTitle(d, full, sizeof(full), buf, d.width() - reserve - 4);
+  snprintf(buf, sizeof(buf), "%s", full);
+#endif
+  // SOLID_HEADERS: the bar solid, its title knocked out of it.
+#ifdef SOLID_HEADERS
+  const ColorVal ink = UIColor::window_bkg;
+  const int ty = 1;
+  d.fillRect(0, 0, d.width(), d.headerH());
+  d.setColor(ink);
+#else
+  const ColorVal ink = UIColor::primary_txt;
+  const int ty = 0;
+#endif
   const int tw = d.getTextWidth(buf), avail = d.width() - reserve - 4;
   if (tw <= avail) {
     int x = d.width() / 2 - tw / 2;                                  // centred on the screen
     if (x + tw > d.width() - reserve - 2) x = (d.width() - reserve) / 2 - tw / 2;   // or clear of dots / ≡
-    d.setCursor(x, 0);
+#ifdef CRUMB_TITLES
+    x = 2;   // a path reads from the left, and its start stays put as it grows
+#endif
+    d.setCursor(x, ty);
     d.print(buf);
   } else {
-    d.drawTextEllipsized(2, 0, avail > 0 ? avail : 0, buf);
+    d.drawTextEllipsized(2, ty, avail > 0 ? avail : 0, buf);
   }
+#ifndef SOLID_HEADERS
   d.fillRect(0, d.headerH() - d.sepH(), d.width(), d.sepH());
+#endif
   if (pages > 1) drawPageDots(d, d.width() - hint - s, (d.headerH() - d.sepH()) / 2, page, pages);
-  if (menu_hint) d.drawContextMenuHint(UIColor::primary_txt, menu_open);
+  if (menu_hint) d.drawContextMenuHint(ink, menu_open);
+  d.setColor(UIColor::primary_txt);
 }
 
 // An accordion section's disclosure mark, one character wide: a triangle

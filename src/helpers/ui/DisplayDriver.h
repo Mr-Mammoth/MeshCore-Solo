@@ -347,17 +347,29 @@ public:
     translateUTF8ToBlocks(buf, (title && title[0]) ? title : "", sizeof(buf));
     int avail = width() - reserve - 4;
     if (avail < 0) avail = 0;
+#ifdef SOLID_HEADERS   // the bar solid, the title knocked out of it
+    const ColorVal ink = UIColor::window_bkg;
+    const int ty = 1;
+    fillRect(0, 0, width(), headerH());
+    setColor(ink);
+#else
+    const ColorVal ink = UIColor::primary_txt;
+    const int ty = 0;
+#endif
     if (getTextWidth(buf) <= avail) {
       int w = getTextWidth(buf);
-      setCursor((width() - reserve) / 2 - w / 2, 0);   // centred, clear of the ≡ hint
+      setCursor((width() - reserve) / 2 - w / 2, ty);   // centred, clear of the ≡ hint
       print(buf);
     } else {
       // Too wide to centre without print() wrapping onto a second line → left-align
       // and ellipsize, like a list row. (Long DM / room-server / channel names.)
-      drawTextEllipsized(2, 0, avail, buf);
+      drawTextEllipsized(2, ty, avail, buf);
     }
+#ifndef SOLID_HEADERS
     fillRect(0, headerH() - sepH(), width(), sepH());
-    if (menu_hint) drawContextMenuHint(UIColor::primary_txt, menu_open);
+#endif
+    if (menu_hint) drawContextMenuHint(ink, menu_open);
+    setColor(UIColor::primary_txt);
   }
 
   // Advance a UTF-8 pointer by one codepoint, returning the decoded value.
@@ -561,6 +573,7 @@ public:
   virtual void setPanelSleep(bool on) { }   // e-ink: the panel sleeps a second after its last refresh
   virtual void idle() { }   // every UI loop pass, between frames: e-ink puts its panel to sleep
   virtual void setUiScale(uint8_t font_scale) { }    // e-ink: text pixel multiplier, 0 = build default
+  virtual void setBoldText(bool on) { (void)on; }    // e-ink EINK_BOLD_FONT builds: Settings > Display > Bold text
   // Sideways slide between two frames, for screens that page left/right.
   // slideBegin() keeps rows y0.. of the frame on screen now; call it before the
   // next frame is drawn. slideCompose(dx), at the end of drawing that frame,

@@ -22,6 +22,18 @@ struct MonoFont;
 #ifndef EINK_LARGE_FONT
   #define EINK_LARGE_FONT 0
 #endif
+// EINK_INSET_ENDS / EINK_INSET_SIDES: a margin in pixels kept clear along the
+// panel's short edges (its ends) and its long edges, for a case whose bezel
+// covers the glass's rim. Tied to the panel, not the screen's way up: turned
+// round, the margin turns with it. The UI sees a screen that much smaller.
+#ifndef EINK_INSET_ENDS
+  #define EINK_INSET_ENDS 0
+#endif
+#ifndef EINK_INSET_SIDES
+  #define EINK_INSET_SIDES 0
+#endif
+// EINK_BOLD_FONT: with EINK_LARGE_FONT, also builds in that font's bold
+// (8x13B / 9x15B) and Settings > Display > Bold text, which switches between them.
 
 class EinkGfxDisplay : public DisplayDriver {
   Adafruit_GFX& _gfx;
@@ -30,8 +42,10 @@ class EinkGfxDisplay : public DisplayDriver {
   int _cell_w = 6, _cell_h = 9;  // the font's cell, before _px and the text size
   int _px = 1;                   // pixel multiplier (landscape: EINK_FONT_PX, or Text size)
   uint8_t _px_override = 0;      // Settings > Display > Text size (0 = build default)
+  bool _bold = false;            // Settings > Display > Bold text (EINK_BOLD_FONT)
   int _text_sz = 1;
   int _cx = 0, _cy = 0;          // cursor, top of the text row
+  int _ix = 0, _iy = 0;          // the inset (EINK_INSET_*) as the screen is turned: added to every draw
   uint32_t _hash = 0, _shown_hash = 0;
   bool _force = true;
 
@@ -46,6 +60,14 @@ protected:
 
   // After a size or rotation change: picks the font for the new shape.
   void updateLayout();
+  // The panel's size as it's turned (the GFX's width/height): the UI gets it
+  // less the inset, which lands on the panel's ends or sides as it's turned.
+  void setPanelSize(int w, int h) {
+    const bool landscape = w >= h;
+    _ix = landscape ? EINK_INSET_ENDS : EINK_INSET_SIDES;
+    _iy = landscape ? EINK_INSET_SIDES : EINK_INSET_ENDS;
+    setDimensions(w - 2 * _ix, h - 2 * _iy);
+  }
   // At the end of a frame: whether it differs from the one on the panel
   // (and from now on counts as shown).
   bool frameChanged() {
@@ -79,6 +101,11 @@ public:
   void setUiScale(uint8_t font_scale) override {
     if (font_scale == _px_override) return;   // unchanged: no full redraw
     _px_override = font_scale;
+    updateLayout();
+  }
+  void setBoldText(bool on) override {
+    if (on == _bold) return;
+    _bold = on;
     updateLayout();
   }
 

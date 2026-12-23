@@ -27,6 +27,12 @@ static inline int miscFixedAscent(const MonoFont& f) { return f.ascent; }
 // The cell width: every codepoint's advance, the substitution box's too.
 static inline uint8_t miscFixedCellW(const MonoFont& f) { return f.w; }
 
+// EINK_HEAVY_TEXT: the bold font drawn heavier still. The BDF bolds double only
+// the upright strokes; this doubles the level ones too, one pixel down, and
+// leaves out a pixel that would close the gap to the stroke below. Set by the
+// driver with its font; costs no font data.
+static bool s_misc_heavy = false;
+
 // Pixel advance of one codepoint at text size sz.
 static inline uint8_t miscFixedXAdvance(uint32_t cp, int sz, const MonoFont& f = MiscFixed) {
   (void)cp;
@@ -72,6 +78,24 @@ static inline int16_t miscFixedDrawGlyph(Adafruit_GFX& gfx, int16_t x, int16_t y
   }
 
   const uint8_t* bm = f.glyph(cp);   // nullptr: in the range but not in the font, a blank cell
+#ifdef EINK_HEAVY_TEXT
+  if (bm && s_misc_heavy) {
+    uint32_t rows[24] = { 0 };   // the glyph's rows as masks, bit `col`; two blank ones past the end
+    uint8_t bits = 0, bit = 0;
+    for (uint8_t row = 0; row < f.h && row < 22; row++)
+      for (uint8_t col = 0; col < f.w; col++) {
+        if (!bit) { bits = pgm_read_byte(bm++); bit = 0x80; }
+        if (bits & bit) rows[row] |= 1ul << col;
+        bit >>= 1;
+      }
+    for (uint8_t row = 0; row < f.h && row < 22; row++) {
+      const uint32_t m = rows[row] | (row ? rows[row - 1] & ~rows[row + 1] : 0);
+      for (uint8_t col = 0; col < f.w; col++)
+        if (m & (1ul << col)) gfx.fillRect(x + col * sz, y + row * sz, sz, sz, color);
+    }
+    return x + cw * sz;
+  }
+#endif
   if (bm) {
     uint8_t bits = 0, bit = 0;
     for (uint8_t row = 0; row < f.h; row++)

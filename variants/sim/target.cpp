@@ -208,7 +208,7 @@ static void simEinkFitCanvas(int w, int h) {
 
 bool SimEinkDisplay::begin() {
   _on = true;
-  simEinkFitCanvas(width(), height());
+  simEinkFitCanvas(canvas().width(), canvas().height());
   return true;
 }
 
@@ -219,16 +219,16 @@ void SimEinkDisplay::clear() {
 
 void SimEinkDisplay::setDisplayRotation(uint8_t rot) {
   canvas().setRotation(rot & 3);
-  setDimensions(canvas().width(), canvas().height());
+  setPanelSize(canvas().width(), canvas().height());
   updateLayout();
-  simEinkFitCanvas(width(), height());
+  simEinkFitCanvas(canvas().width(), canvas().height());
 }
 
 // Only a frame that differs reaches the page, as only that one costs the
 // board a refresh. Read back through getPixel(), which applies the rotation.
 void SimEinkDisplay::endFrame() {
   if (!frameChanged()) return;
-  const int w = width(), h = height();
+  const int w = canvas().width(), h = canvas().height();   // the whole panel, the inset included
   static uint8_t px[SIM_EINK_PANEL_W * SIM_EINK_PANEL_H];
   const GFXcanvas1& c = (const GFXcanvas1&)canvas();
   for (int y = 0; y < h; y++)

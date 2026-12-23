@@ -45,6 +45,7 @@ inline int MessagesScreen::renderDmHist(DisplayDriver& display) {
 
   char title[24];
   snprintf(title, sizeof(title), "%.23s", filtered_name);
+  headerPath().add(_room_mode ? TR("Rooms") : TR("Contacts"));
   drawScreenHeader(display, title, -1, 0, true, _ctx_menu.active);
 
   int dm_count = dmViewCount();
@@ -261,6 +262,7 @@ inline int MessagesScreen::renderChannelHist(DisplayDriver& display) {
   } else {
     snprintf(title, sizeof(title), "%.23s", ch.name);
   }
+  headerPath().add(TR("Channels"));
   drawScreenHeader(display, title, -1, 0, true, _ctx_menu.active);
 
   int ch_hist_count = chViewCount();

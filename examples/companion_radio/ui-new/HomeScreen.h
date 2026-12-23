@@ -40,9 +40,14 @@ static int drawClockTall(DisplayDriver& d, int top_y, const struct tm* ti, bool 
 // 12-hour clock drops the leading zero, closes the gaps up and sets AM / PM
 // beside the digits on their baseline -- "12:59 PM" still fits 128 px.
 struct BigClock { int sc, h; };
+// CLOCK_SCALE_MAX: a cap on the digits' scale (the clock page's date and
+// fields get the room).
 static BigClock bigClockSize(const DisplayDriver& d) {
   int sc = d.width() / 64;
   if (sc > d.height() / 32) sc = d.height() / 32;
+#ifdef CLOCK_SCALE_MAX
+  if (sc > CLOCK_SCALE_MAX) sc = CLOCK_SCALE_MAX;
+#endif
   if (sc < 1) sc = 1;
   return { sc, lettering::LOGO_H * sc };
 }
@@ -158,10 +163,21 @@ class HomeScreen : public UIScreen {
   uint8_t       _slide_from = 0;
   unsigned long _slide_t0 = 0;
 
-  // First row under the header and the page-icon row (see render()).
+  // Page-indicator dots: a small dot per page, a big one for the current page.
+  // Radii in pixels at the font's scale (1x: 3 px dots, a 7 px current dot).
+  static int dotR(DisplayDriver& d)    { return miniIconScale(d); }
+  static int dotBigR(DisplayDriver& d) { return 3 * miniIconScale(d); }
+  // A filled disc of radius r centred on (cx, cy), drawn as rows.
+  static void fillDot(DisplayDriver& d, int cx, int cy, int r) {
+    for (int dy = -r; dy <= r; dy++) {
+      int w = 0;
+      while ((w + 1) * (w + 1) + dy * dy <= r * r + r) w++;   // r*r+r: rounder small dots
+      d.fillRect(cx - w, cy + dy, 2 * w + 1, 1);
+    }
+  }
+  // First row under the header and the page-dot row (see render()).
   static int contentTop(DisplayDriver& d) {
-    const int pg_half = (PAGE_ICON_PX * statusIconScale(d) + 1) / 2;
-    return statusBarH(d) + 2 * pg_half + 4;
+    return statusBarH(d) + 2 * dotBigR(d) + 1 + 3;
   }
   // 0..1 eased progress of the running slide, or -1 when none.
   float slideProgress() {
@@ -211,7 +227,7 @@ class HomeScreen : public UIScreen {
   int quickFit() const {
     DisplayDriver* d = _task->getDisplay();
     if (!d) return 3;
-    const int n = (d->height() - contentTop(*d) - 5) / (d->lineStep() + 1);
+    const int n = (d->height() - contentTop(*d) - 2) / (d->lineStep() + 1);
     return n < 3 ? 3 : n > QUICK_MAX ? QUICK_MAX : n;
   }
   uint8_t _quick_sel = 0;
@@ -383,7 +399,7 @@ class HomeScreen : public UIScreen {
     const int W = d.width(), m = W / 16, lh = d.getLineHeight(), step = d.lineStep() + 1;
     const int reserve = m - 2;                       // so a row's right edge is W - m
     if (_quick_sel >= n) _quick_sel = n - 1;
-    int y = top + 5, mq = 0;
+    int y = top + 2, mq = 0;
     for (int i = 0; i < n; i++, y += step) {
       const QRow& r = rows[i];
       const bool sel = i == _quick_sel;
@@ -629,7 +645,11 @@ class HomeScreen : public UIScreen {
     };
 
     int x = battLeftX;
+    #ifdef CRUMB_TITLES
+    const int name_min = (reserve_left >= 0) ? reserve_left : 2 + display.getTextWidth(pageTitle(_page)) + 4;
+#else
     const int name_min = (reserve_left >= 0) ? reserve_left : display.getCharWidth() * 5;
+#endif
     bool room = true;
     auto put = [&](const Sicon& s) {
       if (!s.active || !room) return;
@@ -901,8 +921,13 @@ public:
     // labelled rows beside it, one line apart.
     const bool wide = !tall && W >= 40 * d.getCharWidth();
     const int rows_h = tall ? 4 * (lh + lh / 2) : 0;
-    const int ph = H - top - rows_h;
-    const int pw = tall ? W : wide ? (ph < W * 3 / 5 ? ph : W * 3 / 5) : W / 2;   // map panel
+#ifndef MAP_STYLE
+  #define MAP_STYLE 1   // 1: rows + rules (chosen), 2: full-width map + footer, 3: status + boxed key
+#endif
+    const bool strip = MAP_STYLE == 2 && !tall && !wide;   // full-width map, facts in a footer
+    const int foot_h = strip ? lh + 6 : 0;
+    const int ph = H - top - rows_h - foot_h;
+    const int pw = strip ? W : tall ? W : wide ? (ph < W * 3 / 5 ? ph : W * 3 / 5) : W / 2;   // map panel
     d.setColor(UIColor::primary_txt);
     d.drawSoftRect(0, top, pw, ph);
     if (!drawMapPreview(d, 2, top + 2, pw - 4, ph - 4)) {
@@ -920,6 +945,76 @@ public:
 
     if (wide) { drawMapColumn(d, pw + 6, top, W - 2); return; }
 
+#if MAP_STYLE
+    if (!tall) {
+      // The four facts as plain strings; only the map's own markers get an icon.
+      char gps[12], trail[16], live[12], wp[16];
+      const MiniIcon* wp_ic = &ICON_MAP_WAYPOINT;
+  #if ENV_INCLUDE_GPS == 1
+      LocationProvider* loc = sensors.getLocationProvider();
+      if (!loc)                                snprintf(gps, sizeof(gps), "%s", TR("none"));
+      else if (!_task->getGPSState())          snprintf(gps, sizeof(gps), "%s", TR("Off"));
+      else if (!loc->isValid())                snprintf(gps, sizeof(gps), "%s", TR("No fix"));
+      else                                     snprintf(gps, sizeof(gps), "%ld sat", loc->satellitesCount());
+  #else
+      snprintf(gps, sizeof(gps), "%s", TR("none"));
+  #endif
+      TrailStore& tr = _task->trail();
+      if (tr.empty() && !tr.isActive()) strcpy(trail, "-");
+      else geo::fmtDist(trail, sizeof(trail), tr.totalDistanceMeters() / 1000.0f, _task->useImperial(), true);
+      snprintf(live, sizeof(live), "%d", _task->liveTrack().active(rtc_clock.getCurrentTime()));
+      int32_t tla, tlo;
+      if (_task->activeTargetPos(tla, tlo)) {
+        const float km = statusDistanceKm(); wp_ic = &ICON_MAP_TARGET;
+        if (km >= 0) geo::fmtDist(wp, sizeof(wp), km, _task->useImperial(), true); else strcpy(wp, "-");
+      } else snprintf(wp, sizeof(wp), "%d", _task->waypoints().count());
+      const char* wp_lbl = wp_ic == &ICON_MAP_TARGET ? TR("Target") : TR("Wpts");
+  #if MAP_STYLE == 1
+      // A: label left, value right, a solid rule between rows.
+      const int x0 = pw + 6, x1 = W - 2, row_h = ph / 4;
+      for (int i = 0; i < 4; i++) {
+        const int y = top + i * row_h + (row_h - lh) / 2;
+        const char* lbl = i == 0 ? TR("GPS") : i == 1 ? TR("Trail") : i == 2 ? TR("Live") : wp_lbl;
+        const char* val = i == 0 ? gps : i == 1 ? trail : i == 2 ? live : wp;
+        int lx = x0;
+        if (i >= 2) { const MiniIcon& ic = i == 2 ? ICON_MAP_CONTACT : *wp_ic;
+                      miniIconDraw(d, x0, y, ic); lx = x0 + ic.w * s + 3 * s; }
+        d.setCursor(lx, y); d.print(lbl);
+        d.drawTextRightAlign(x1, y, val);
+        if (i < 3) d.fillRect(x0, top + (i + 1) * row_h - 1, x1 - x0, 1);
+      }
+  #elif MAP_STYLE == 2
+      // B: the map full width; one footer line, four facts spread evenly.
+      const int fy = top + ph + 4, gi = 3 * s;
+      d.fillRect(0, top + ph + 1, W, 1);
+      char a[24]; snprintf(a, sizeof(a), "GPS %s", gps);
+      const char* t = trail[0] == '-' ? TR("No trail") : trail;
+      const int w0 = d.getTextWidth(a), w1 = d.getTextWidth(t),
+                w2 = ICON_MAP_CONTACT.w * s + gi + d.getTextWidth(live),
+                w3 = wp_ic->w * s + gi + d.getTextWidth(wp);
+      int gap = (W - 4 - w0 - w1 - w2 - w3) / 3; if (gap < 4) gap = 4;
+      int x = 2;
+      d.setCursor(x, fy); d.print(a); x += w0 + gap;
+      d.setCursor(x, fy); d.print(t); x += w1 + gap;
+      miniIconDraw(d, x, fy, ICON_MAP_CONTACT); d.setCursor(x + ICON_MAP_CONTACT.w * s + gi, fy); d.print(live); x += w2 + gap;
+      miniIconDraw(d, x, fy, *wp_ic); d.setCursor(x + wp_ic->w * s + gi, fy); d.print(wp);
+  #elif MAP_STYLE == 3
+      // C: two blocks -- status (GPS, trail) over a boxed map key.
+      const int x0 = pw + 6, x1 = W - 2, half = ph / 2;
+      int y = top + 2;
+      d.setCursor(x0, y); d.print(TR("GPS"));   d.drawTextRightAlign(x1, y, gps);   y += lh + 6;
+      d.setCursor(x0, y); d.print(TR("Trail")); d.drawTextRightAlign(x1, y, trail);
+      const int ky = top + half + 2, kh = ph - half - 2;
+      d.drawSoftRect(x0 - 2, ky, x1 - x0 + 4, kh);
+      const int kx = x0 + 3; int yy = ky + (kh - 2 * lh - 6) / 2;
+      miniIconDraw(d, kx, yy, ICON_MAP_CONTACT); d.setCursor(kx + ICON_MAP_CONTACT.w * s + 3 * s, yy); d.print(TR("Live"));
+      d.drawTextRightAlign(x1 - 3, yy, live); yy += lh + 6;
+      miniIconDraw(d, kx, yy, *wp_ic); d.setCursor(kx + wp_ic->w * s + 3 * s, yy); d.print(wp_lbl);
+      d.drawTextRightAlign(x1 - 3, yy, wp);
+  #endif
+      return;
+    }
+#endif
     // The column: four rows, always, like the Status tiles.
     const int cx = tall ? 2 : pw + 3, cw = W - cx;
     const int row_h = tall ? rows_h / 4 : ph / 4;
@@ -1033,7 +1128,13 @@ public:
   }
 
   // The Favourites grid: landscape 3x2, portrait 2x3.
-  static int favCols(DisplayDriver& d) { return d.isLandscape() ? 3 : 2; }
+  static int favCols(DisplayDriver& d) {
+#ifdef FAV_COLUMNS
+    return d.isLandscape() ? FAV_COLUMNS : 1;
+#else
+    return d.isLandscape() ? 3 : 2;
+#endif
+  }
 
   // The clock fields set in Settings (dashboard_fields), in order; their count.
   int clockFields(uint8_t* out) {
@@ -1105,8 +1206,16 @@ public:
       date_y = y + bc.h + bar + 1;
     }
     char buf[24];
+#ifdef CLOCK_DATE_BIG   // the date at twice the text size, without the year
+    snprintf(buf, sizeof(buf), "%s %d %s", calmath::wdayAbbr(ti.tm_wday), ti.tm_mday, calmath::monthAbbr(ti.tm_mon));
+    d.setTextSize(2);
+    d.drawTextCentered(W / 2, date_y + 1, buf);
+    d.setTextSize(1);
+    date_y += lh + 2;   // what follows starts under the taller line
+#else
     snprintf(buf, sizeof(buf), "%s %d %s %d", calmath::wdayAbbr(ti.tm_wday), ti.tm_mday, calmath::monthAbbr(ti.tm_mon), 1900 + ti.tm_year);
     d.drawTextCentered(W / 2, date_y, buf);
+#endif
 
     const int cal_top = date_y + lh + lh / 2 + 2;
     if (cal && cal_h <= H - fields_h - cal_top) {   // no wider than four characters a day
@@ -1264,6 +1373,13 @@ public:
   // headline (icon + main value) over a detail line. A tile with the room
   // (the 4.2" panel) adds a line and a chart of its history under it. Enter
   // opens the Status screen with all of it.
+  // The Status tiles' icon column: the widest of their icons at 2x.
+  static int statusIconColW(DisplayDriver& d) {
+    const int s = 2 * miniIconScale(d);
+    int cw = (info::BATT_BODY_W + 1) * s;
+    for (const MiniIcon* c : { &ICON_PG_RADIO, &ICON_GPS, &ICON_MAP_CONTACT }) if (c->w * s > cw) cw = c->w * s;
+    return cw;
+  }
   void drawStatusTiles(DisplayDriver& d, int top) {
     const int W = d.width(), H = d.height() - top;
     const int lh = d.getLineHeight(), s = miniIconScale(d);
@@ -1271,24 +1387,74 @@ public:
     const bool roomy = H / 2 >= 7 * lh;   // three lines and a chart a tile
     StatusScreen* st = (StatusScreen*)_task->statusScreen();
     d.setColor(UIColor::primary_txt);
+    // STATUS_SOLID_RULES: 2 px solid rules, the tiles kept 4 px (across) and
+    // 3 px (down) clear of them, instead of dotted rules close in.
+#ifdef STATUS_SOLID_RULES
+    const int px = 4, py = 3;
+    d.fillRect(mid_x - 1, top, 2, H);
+    d.fillRect(0, mid_y - 1, W, 2);
+#else
+    const int px = 2, py = 1;
     info::vrule(d, mid_x, top, H);
     info::rule(d, 0, mid_y, W);
+#endif
     // The tile's box, inside the rules.
     auto box = [&](int col, int row, int& x, int& y, int& w, int& h) {
-      x = col ? mid_x + 3 : 1; y = row ? mid_y + 2 : top + 1;
-      w = col ? W - x : mid_x - 2 - x;
-      h = (row ? top + H : mid_y - 1) - y;
+      x = col ? mid_x + 1 + px : px - 1; y = row ? mid_y + 1 + py : top + py;
+      w = col ? W - x : mid_x - px - x;
+      h = (row ? top + H - py : mid_y - py) - y;
     };
+    int pass = 1, col_tw[2] = { 0, 0 }, tile_tx[2][2] = { { 0, 0 }, { 0, 0 } };
     auto tile = [&](int col, int row, const MiniIcon* ic, float batt, const char* head, const char* detail,
                     const char* more = "") {
       int x, y, w, h;
       box(col, row, x, y, w, h);
+#ifdef STATUS_SOLID_RULES
+      // The icon at 2x, centred on the tile's lines, then a thin post, then
+      // the lines. Each column's group is centred across its tiles (pass 0
+      // measures the widest text), and both of its tiles start text at one x.
+      const int lgap = 5 * s, ig = 3 * s, is = 2 * s;
+      const int cw = statusIconColW(d);
+      if (pass == 0) {
+        int tw = d.getTextWidth(head); const int tw2 = d.getTextWidth(detail);
+        if (tw2 > tw) tw = tw2;
+        if (tw > col_tw[col]) col_tw[col] = tw;
+        return;
+      }
+      int gw = cw + ig + s + ig + col_tw[col];
+      if (gw > w) gw = w;
+      x += (w - gw) / 2; w = gw + (w - gw) / 2;
+      const bool two = detail && detail[0];
+      const int blk = two ? 2 * lh + lgap : lh;
+      if (!roomy) y += (h - blk) / 2;
+      const int cx = x + cw / 2, cy = y + blk / 2;
+      if (ic) {   // outline icons thickened a pixel, to weigh as much as the solid ones
+        miniIconDrawCenteredScaled(d, cx, cy, *ic, is);
+        miniIconDrawCenteredScaled(d, cx + 1, cy, *ic, is);
+        miniIconDrawCenteredScaled(d, cx, cy + 1, *ic, is);
+      } else if (batt >= 0) {
+        const int bw = info::BATT_BODY_W * is, bh = info::BATT_BODY_H * is, bx = cx - (bw + is) / 2, by = cy - bh / 2;
+        float f = batt < 0 ? 0 : batt > 1 ? 1 : batt;
+        d.drawSoftRect(bx, by, bw, bh);
+        d.drawRect(bx + 1, by + 1, bw - 2, bh - 2);
+        d.fillRect(bx + bw, by + bh / 4, is, bh - 2 * (bh / 4));
+        const int in = 2 * is;
+        d.fillRect(bx + in, by + in, (int)((bw - 2 * in) * f + 0.5f), bh - 2 * in);
+      }
+      const int post_x = x + cw + ig;
+      d.fillRect(post_x, y, s, blk);
+      const int tx = post_x + s + ig;
+      tile_tx[col][row] = tx;
+      d.drawTextEllipsized(tx, y, x + w - tx, head);
+      if (two) d.drawTextEllipsized(tx, y + lh + lgap, x + w - tx, detail);
+#else
       const int iy = y + (lh - info::batteryH(d)) / 2 - s;
       int tx = x;
       if (ic)            { miniIconDraw(d, x, iy, *ic); tx = x + ic->w * s + 2 * s; }
       else if (batt >= 0) { info::battery(d, x, iy, batt); tx = x + info::batteryW(d) + 2 * s; }
       d.drawTextEllipsized(tx, y, x + w - tx, head);
       d.drawTextEllipsized(x, y + lh + 2, w, detail);
+#endif
       if (roomy && more[0]) d.drawTextEllipsized(x, y + 2 * (lh + 2), w, more);
     };
     // Under a roomy tile's three lines: a history.
@@ -1299,6 +1465,9 @@ public:
       if (ch >= 2 * lh) info::chart(d, x, cy, w - 4, ch, hs, min_span, bars, nullptr, nullptr);
     };
     char h[20], t[20], m[28];
+#ifdef STATUS_SOLID_RULES
+    for (pass = 0; pass < 2; pass++) {
+#endif
 
     snprintf(h, sizeof(h), "%.3f", _node_prefs->freq);
     snprintf(t, sizeof(t), "SF%u %gk", (unsigned)_node_prefs->sf, _node_prefs->bw);
@@ -1339,10 +1508,29 @@ public:
     snprintf(t, sizeof(t), "%d.%02d V%s", mv / 1000, (mv % 1000) / 10, board.isExternalPowered() ? " USB" : "");
     tile(0, 1, nullptr, pct / 100.0f, h, t);
     if (st && roomy) tileChart(0, 1, st->battHistory(), 20, false);
-    else if (st) {   // the battery's trend beside its %
-      const int x0 = 1 + info::batteryW(d) + 2 * s + d.getTextWidth(h) + 3 * s, x1 = mid_x - 3;
-      if (x1 - x0 >= 12) info::spark(d, x0, mid_y + 2, x1 - x0, lh - 1, st->battHistory(), 20);
+    else if (st && pass == 1) {   // the battery's trend beside its %
+#ifdef STATUS_SOLID_RULES
+      // The recent charge as a row of small bars after the %, oldest first,
+      // sitting on the headline's baseline.
+      const int bh = top + H - (mid_y + 1 + py), sy = mid_y + 1 + py + (bh - 2 * lh - 5 * s) / 2;
+      const int x0 = tile_tx[0][1] + d.getTextWidth(h) + 6 * s, x1 = mid_x - 1 - px;
+      const info::History<StatusScreen::HIST_N>& hs = st->battHistory();
+      const int bw = 2 * s, pitch = 4 * s, maxh = lh * 2 / 3, base = sy + lh - 3 * s;
+      const int nb = (x1 - x0) / pitch;
+      const int low = _node_prefs ? (int)_node_prefs->low_batt_mv : 0;
+      const int cnt = hs.n < nb ? hs.n : nb;   // grows from the % rightwards, newest last
+      for (int k = 0; k < cnt; k++) {
+        const int bx = x0 + k * pitch;
+        int hh = battery::percent(hs.at(hs.n - cnt + k), low) * maxh / 100; if (hh < s) hh = s;
+        d.fillRect(bx, base - hh + 1, bw, hh);
+      }
     }
+#else
+      const int sy = mid_y + 1 + py;
+      const int x0 = px - 1 + info::batteryW(d) + 2 * s + d.getTextWidth(h) + 3 * s, x1 = mid_x - 1 - px;
+      if (x1 - x0 >= 12) info::spark(d, x0, sy, x1 - x0, lh - 1, st->battHistory(), 20);
+    }
+#endif
 
     const int nc = the_mesh.getNumContacts();
     snprintf(h, sizeof(h), TRP("%d node", "%d nodes", nc), nc);
@@ -1350,6 +1538,25 @@ public:
     snprintf(m, sizeof(m), "RX %lu  TX %lu", (unsigned long)StatusScreen::totalRx(), (unsigned long)StatusScreen::totalTx());
     tile(1, 1, &ICON_MAP_CONTACT, -1, h, t, m);
     if (roomy && st) tileChart(1, 1, st->trafficHistory(), 4, true);
+#ifdef STATUS_SOLID_RULES
+    }
+#endif
+  }
+
+  // A page's name, for the bar (CRUMB_TITLES).
+  static const char* pageTitle(int page) {
+    switch (page) {
+      case FAVOURITES: return TR("Favorites");
+      case STATUS:     return TR("Status");
+      case BLUETOOTH:  return TR("Bluetooth");
+      case ADVERT:     return TR("Advert");
+      case SETTINGS:   return TR("Settings");
+      case MAP:        return TR("Map");
+      case TOOLS:      return TR("Tools");
+      case QUICK_MSG:  return TR("Messages");
+      case SHUTDOWN:   return TR("Shutdown");
+    }
+    return "";
   }
 
   // Small 5x5 glyph shown in the page-indicator row for each HomePage.
@@ -1382,8 +1589,7 @@ public:
     // Page-indicator row: small page icons (PAGE_ICON_PX) replace the old dots. Centre and
     // gap scale with the font so the band clears the header above and content
     // below (identical to the old lh+4 / +6 dots layout at 1x).
-    const int pg_half   = (PAGE_ICON_PX * statusIconScale(display) + 1) / 2;   // page icons follow STATUS_ICON_SCALE
-    const int dots_y    = statusBarH(display) + pg_half + 1;   // icon-row centre, below the header
+    const int dots_y    = statusBarH(display) + dotBigR(display) - 1;   // dot-row centre, below the header
     const int content_y = contentTop(display);    // first content row, below the icons
     const float slide   = slideProgress();        // -1, or how far a page turn has got
 
@@ -1401,6 +1607,20 @@ public:
         const int bar_ty = (statusBarH(display) - lh) / 2;   // text centred in a tall bar (STATUS_ICON_SCALE)
         // The time, once the clock is set (the node name before that): the
         // name is what others see, the time is what you glance at here.
+#ifdef CRUMB_TITLES
+        // The page's name; the time after it, by the icons, where there's room.
+        display.setCursor(2, bar_ty);
+        display.print(pageTitle(_page));
+        const uint32_t ts = _rtc->getCurrentTime();
+        if (ts >= 1000000000UL) {
+          struct tm lt;
+          localTm(ts, tzMinAt(_node_prefs, ts), lt);
+          char tb[8];
+          snprintf(tb, sizeof(tb), "%d:%02d", _node_prefs->clock_12h ? calmath::hour12(lt.tm_hour) : lt.tm_hour, lt.tm_min);
+          if (2 + display.getTextWidth(pageTitle(_page)) + display.getCharWidth() + display.getTextWidth(tb) <= rightEdge - 6)
+            display.drawTextRightAlign(rightEdge - 6, bar_ty, tb);
+        }
+#else
         char filtered_name[sizeof(_node_prefs->node_name)];
         uint32_t now_ts = _rtc->getCurrentTime();
         if (now_ts >= 1000000000UL) {
@@ -1428,6 +1648,7 @@ public:
         } else {
           display.drawTextEllipsized(0, bar_ty, rightEdge - 2, filtered_name);
         }
+#endif
       }
     }
 
@@ -1438,35 +1659,31 @@ public:
       int order[(int)Count]; int n = buildVisibleOrder(order);
       int curr_vis = 0;
       for (int i = 0; i < n; i++) if (order[i] == _page) { curr_vis = i; break; }
-      const int s        = statusIconScale(display);   // STATUS_ICON_SCALE, or the font's
-      const int icon_w   = PAGE_ICON_PX * s;
-      int pitch = icon_w + 5 * s;                       // comfortable spacing
+      const int r = dotR(display), R = dotBigR(display);
+#ifdef CRUMB_TITLES
+      int pitch = 2 * R + r;                            // close together: clear of the title and the time
+#else
+      int pitch = 2 * R + 4 * r;                        // dot spacing
+#endif
       if (n > 1) {                                      // shrink to fit if many pages
-        int fit = (display.width() - icon_w) / (n - 1);
+        int fit = (display.width() - 2 * R) / (n - 1);
         if (fit < pitch) pitch = fit;
       }
-      int x = display.width() / 2 - pitch * (n - 1) / 2;
-      // The current page: its icon knocked out of a soft pill. During a page
-      // turn the pill glides over from the page being left.
-      const int pad = display.sepH();                  // the pill's margin round the icon
-      int pw = icon_w + 4 * pad;
-      if (pw > pitch - 1) pw = pitch - 1;
-      int pill_x = x + pitch * curr_vis;
+      const int x = display.width() / 2 - pitch * (n - 1) / 2;
+      // The current page's big dot; during a page turn it glides over from
+      // the page being left.
+      int big_x = x + pitch * curr_vis;
       if (slide >= 0) {
         for (int i = 0; i < n; i++)
-          if (order[i] == _slide_from) { pill_x = x + pitch * i + (int)((pill_x - x - pitch * i) * slide + 0.5f); break; }
+          if (order[i] == _slide_from) { big_x = x + pitch * i + (int)((big_x - x - pitch * i) * slide + 0.5f); break; }
       }
       display.setColor(UIColor::primary_txt);
-      display.fillSoftRect(pill_x - pw / 2, dots_y - pg_half - pad, pw, pg_half * 2 + 1 + 2 * pad);
       for (int i = 0; i < n; i++) {
-        const MiniIcon* ic = pageIcon(order[i]);
-        const int d2 = 2 * (x - pill_x < 0 ? pill_x - x : x - pill_x);
-        if (d2 <= pw - icon_w)       display.setColor(UIColor::window_bkg);   // inside the pill
-        else if (d2 < pw + icon_w) { x += pitch; continue; }                   // half under the gliding pill
-        else                         display.setColor(UIColor::primary_txt);
-        if (ic) miniIconDrawCenteredScaled(display, x, dots_y, *ic, s);
-        x += pitch;
+        const int dx = x + pitch * i;
+        if (dx - big_x < R + r + 1 && big_x - dx < R + r + 1) continue;   // under the big dot
+        fillDot(display, dx, dots_y, r);
       }
+      fillDot(display, big_x, dots_y, R);
       display.setColor(UIColor::primary_txt);
     }
 
@@ -1495,7 +1712,7 @@ public:
       if (_page == HomePage::TOOLS && _task->isTimerRunning()) q = 1000;   // the timer's countdown
       if (q > 0 && (mq_delay <= 0 || q < mq_delay)) mq_delay = q;
     } else if (_page == HomePage::MAP) {
-      drawMapPage(display, content_y + 4);   // the gap under the page icons
+      drawMapPage(display, content_y);
     } else if (_page == HomePage::FAVOURITES) {
       // Grid of pinned contacts. Layout transposes to current orientation:
       // landscape → 3×2, portrait → 2×3. The selected card is filled.
@@ -1505,17 +1722,17 @@ public:
       display.setTextSize(1);
 
       const int cols    = favCols(display);
-      const int rows    = NodePrefs::FAVOURITES_COUNT / cols;
-      const int grid_y  = content_y + 4;            // the gap under the page icons, as on every page
+      const int rows    = NodePrefs::FAVOURITES_SHOWN / cols;
+      const int grid_y  = content_y;
       const int grid_h  = display.height() - grid_y;
       const int cell_w  = display.width() / cols;
       const int cell_h  = grid_h / rows;
       const int line_h  = display.getLineHeight();
 
-      if (_fav_sel >= NodePrefs::FAVOURITES_COUNT) _fav_sel = 0;
+      if (_fav_sel >= NodePrefs::FAVOURITES_SHOWN) _fav_sel = 0;
 
       bool fav_changed = false;   // a stale (gone) slot was pruned this pass → persist once after the loop
-      for (uint8_t i = 0; i < NodePrefs::FAVOURITES_COUNT; i++) {
+      for (uint8_t i = 0; i < NodePrefs::FAVOURITES_SHOWN; i++) {
         int row = i / cols;
         int col = i % cols;
         int cx  = col * cell_w;
@@ -1534,7 +1751,7 @@ public:
           for (int y = ty + 2 * t; y < ty + th - t; y += 2 * t) { display.fillRect(tx, y, t, t); display.fillRect(tx + tw - t, y, t, t); }
         }
 
-        char    name[26];
+        char    name[36];
         uint8_t unread   = 0;
         bool    overflow = false;
         bool    resolved = false;
@@ -1588,6 +1805,41 @@ public:
           fav_changed = true;
         }
 
+#ifdef FAV_COLUMNS
+        if (resolved && display.isLandscape()) {
+          // A tall column: the name wrapped at the top, and at the bottom the
+          // unread count at twice the size -- or, with none, how long ago the
+          // last message or word from them was.
+          const int m = 5, iw = tw - 2 * m;
+          const int big_h = 2 * line_h, by = ty + th - m - big_h;
+          char lines[5][FS_CHARS_MAX];
+          int cap = (by - ty - m) / line_h;
+          if (cap > 4) cap = 4;
+          int n = FullscreenMsgView::wrapLines(display, name, iw, lines, cap + 1);
+          if (n > cap) {   // more than fits: the last line ends in dots
+            n = cap;
+            char* e = lines[n - 1];
+            size_t l = strlen(e);
+            while (l > 0 && (display.getTextWidth(e) + 2 * display.getCharWidth() > iw || (e[l] & 0xC0) == 0x80)) e[--l] = 0;
+            strcat(e, "..");
+          }
+          for (int k = 0; k < n; k++) { display.setCursor(tx + m, ty + m + k * line_h); display.print(lines[k]); }
+          char buf[16];
+          if (unread > 0) {
+            snprintf(buf, sizeof(buf), overflow ? "%u+" : "%u", (unsigned)unread);
+            display.setTextSize(2);
+            display.setCursor(tx + m, by);
+            display.print(buf);
+            const int nx = tx + m + display.getTextWidth(buf) + 4;
+            display.setTextSize(1);
+            if (nx + display.getTextWidth(TR("new")) <= tx + tw - 2) { display.setCursor(nx, by + big_h - line_h - 3); display.print(TR("new")); }
+          } else if (last_ts) {
+            geo::fmtAgeShort(buf, sizeof(buf), rtc_clock.getCurrentTime(), last_ts);
+            display.setCursor(tx + m, ty + th - m - line_h);
+            display.print(buf);
+          }
+        } else
+#endif
         if (resolved) {
           // Reserve space for the unread badge so the name's ellipsis lands
           // before it instead of underneath. Badge and name share one baseline.
@@ -1700,7 +1952,7 @@ public:
   // Favourites tiles one by one), then on to the next page.
   char stepKey() override {
     if (_tile_menu.active) return KEY_DOWN;
-    if (_page == HomePage::FAVOURITES && _fav_sel + 1 < NodePrefs::FAVOURITES_COUNT) return KEY_NEXT;
+    if (_page == HomePage::FAVOURITES && _fav_sel + 1 < NodePrefs::FAVOURITES_SHOWN) return KEY_NEXT;
     if (isQuickPage(_page)) {
       QRow rows[QUICK_MAX];
       if (_quick_sel + 1 < buildQuick(_page, rows)) return KEY_DOWN;
@@ -1749,12 +2001,12 @@ public:
       }
       DisplayDriver* d = _task->getDisplay();
       const int cols = d ? favCols(*d) : 2;
-      const int rows = NodePrefs::FAVOURITES_COUNT / cols;
+      const int rows = NodePrefs::FAVOURITES_SHOWN / cols;
       int col = _fav_sel % cols;
       int row = _fav_sel / cols;
       if ((c == KEY_LEFT  || c == KEY_PREV) && col > 0)        { _fav_sel--;        return true; }
       if ((c == KEY_RIGHT || c == KEY_NEXT) && col < cols - 1) { _fav_sel++;        return true; }
-      if (c == KEY_NEXT && _task->stepUi() && _fav_sel + 1 < NodePrefs::FAVOURITES_COUNT) { _fav_sel++; return true; }   // one button: on to the next row
+      if (c == KEY_NEXT && _task->stepUi() && _fav_sel + 1 < NodePrefs::FAVOURITES_SHOWN) { _fav_sel++; return true; }   // one button: on to the next row
       if (c == KEY_PREV && _task->stepUi() && _fav_sel > 0) { _fav_sel--; return true; }   // four buttons' Up: back to the row before
       if (c == KEY_UP    && row > 0)                            { _fav_sel -= cols; return true; }
       if (c == KEY_DOWN  && row < rows - 1)                     { _fav_sel += cols; return true; }

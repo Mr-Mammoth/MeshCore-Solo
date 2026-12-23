@@ -15,6 +15,28 @@ static const int FS_CHARS_MAX = 80;  // max bytes per wrapped line
 // render()/wrap helpers — never across a yield, so the single instance is safe.
 static char s_wrap_trans[512];
 static char s_wrap_lines[12][FS_CHARS_MAX];
+static bool s_wrap_hard[12];   // wrapLines' `hard`: the line ended at a newline the sender typed
+
+// Leading in message text (the history bubbles and the fullscreen view): the
+// pixels added under a line that word-wrap broke (MSG_LINE_GAP), and under one
+// the sender ended with a newline (MSG_PARA_GAP), so paragraphs stand apart.
+// 0 / 0 is stock: lines one font cell apart.
+#ifndef MSG_LINE_GAP
+  #define MSG_LINE_GAP 0
+#endif
+#ifndef MSG_PARA_GAP
+  #define MSG_PARA_GAP MSG_LINE_GAP
+#endif
+// The step from wrapped line `i` to the next.
+static inline int msgLineStep(int lh, const bool* hard, int i) {
+  return lh + ((hard && hard[i]) ? MSG_PARA_GAP : MSG_LINE_GAP);
+}
+// Height of lines [from, to): every line's cell plus the steps between them.
+static inline int msgLinesHeight(int lh, const bool* hard, int from, int to) {
+  int h = 0;
+  for (int i = from; i < to; i++) h += (i + 1 < to) ? msgLineStep(lh, hard, i) : lh;
+  return h;
+}
 
 // Parse a leading "@[nick] " reply prefix. Returns the message body that
 // follows it (and any leading whitespace); when nick/nick_n are supplied,
@@ -56,8 +78,9 @@ struct FullscreenMsgView {
   // Walks the string codepoint-by-codepoint, summing per-codepoint widths via
   // DisplayDriver::getCodepointWidth — O(n) instead of O(n²) substring
   // re-measurement. Works for both fixed- and variable-width fonts.
+  // `hard`, if given, gets for each line whether a newline ended it.
   static int wrapLines(DisplayDriver& display, const char* text, int max_px,
-                       char out[][FS_CHARS_MAX], int max_lines) {
+                       char out[][FS_CHARS_MAX], int max_lines, bool* hard = nullptr) {
     int count = 0;
     const uint8_t* seg = (const uint8_t*)text;
     while (*seg && count < max_lines) {
@@ -114,6 +137,7 @@ struct FullscreenMsgView {
       if (len > FS_CHARS_MAX - 1) len = FS_CHARS_MAX - 1;
       memcpy(out[count], seg, len);
       out[count][len] = '\0';
+      if (hard) hard[count] = brk != nullptr;
       count++;
       seg = next_seg;
     }
@@ -134,7 +158,7 @@ struct FullscreenMsgView {
     const int cw       = display.getCharWidth();
     const int header_h = to_nick[0] ? (lineH * 2 + 4) : (lineH + 2);
     const int startY   = header_h + 2;
-    const int visible  = (display.height() - startY - lineH) / lineH;
+    const int text_h   = display.height() - startY - lineH;   // above the < > row
 
     display.setColor(UIColor::primary_txt);
     display.fillRect(0, 0, display.width(), header_h);
@@ -149,22 +173,28 @@ struct FullscreenMsgView {
     display.setColor(UIColor::primary_txt);
 
     display.translateUTF8ToBlocks(s_wrap_trans, body, sizeof(s_wrap_trans));
-    int lcount = wrapLines(display, s_wrap_trans, max_px, s_wrap_lines, 12);
+    int lcount = wrapLines(display, s_wrap_trans, max_px, s_wrap_lines, 12, s_wrap_hard);
     // Reserve the right-edge column for the scroll indicator and re-wrap so text
     // can't run under it. Reserve appears only once the list overflows, and a
     // narrower second pass only ever yields more lines — so it stays overflowing.
+    int visible = fitLines(lineH, 0, lcount, text_h);
     int reserve = scrollIndicatorReserve(display, lcount, visible);
     if (reserve > 0)
-      lcount = wrapLines(display, s_wrap_trans, max_px - reserve, s_wrap_lines, 12);
-    int max_scroll = lcount > visible ? lcount - visible : 0;
+      lcount = wrapLines(display, s_wrap_trans, max_px - reserve, s_wrap_lines, 12, s_wrap_hard);
+    // The last scroll that still fills the view: the lines from it to the end fit.
+    int max_scroll = 0;
+    while (max_scroll < lcount && msgLinesHeight(lineH, s_wrap_hard, max_scroll, lcount) > text_h) max_scroll++;
     _max_scroll = max_scroll;
     if (scroll > max_scroll) scroll = max_scroll;
+    visible = fitLines(lineH, scroll, lcount, text_h);
 
-    for (int i = 0; i < visible && (scroll + i) < lcount; i++) {
-      display.setCursor(0, startY + i * lineH);
-      display.print(s_wrap_lines[scroll + i]);
+    int y = startY;
+    for (int i = scroll; i < scroll + visible; i++) {
+      display.setCursor(0, y);
+      display.print(s_wrap_lines[i]);
+      y += msgLineStep(lineH, s_wrap_hard, i);
     }
-    drawScrollIndicator(display, startY, visible * lineH, lcount, visible, scroll);
+    drawScrollIndicator(display, startY, text_h, lcount, visible > 0 ? visible : 1, scroll);
     // Page markers read like a book: the older message is back to the left,
     // the newer one forward to the right (see handleInput).
     const int nav_y = display.height() - lineH;
@@ -177,6 +207,13 @@ struct FullscreenMsgView {
       display.print(">");
     }
     return 2000;
+  }
+
+  // How many lines from `from` fit in `h` pixels (at least one, if any are left).
+  static int fitLines(int lh, int from, int count, int h) {
+    int n = 0;
+    while (from + n < count && msgLinesHeight(lh, s_wrap_hard, from, from + n + 1) <= h) n++;
+    return (n == 0 && from < count) ? 1 : n;
   }
 
   // One button: a click scrolls the message, then on to the newer one.

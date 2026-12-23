@@ -152,7 +152,7 @@ class ClockToolsScreen : public UIScreen {
   }
 
   int renderAlarm(DisplayDriver& d) {
-    drawScreenHeader(d, TR("Alarm"));
+    headerPath().add(TR("Clock tools")); drawScreenHeader(d, TR("Alarm"));
     if (!_prefs) return 60000;
     const char* rows[3] = { TR("Time"), TR("Repeat"), TR("Armed") };
     if (_sel > 2) _sel = 2;
@@ -195,7 +195,7 @@ class ClockToolsScreen : public UIScreen {
   }
 
   int renderTimer(DisplayDriver& d) {
-    drawScreenHeader(d, TR("Timer"));
+    headerPath().add(TR("Clock tools")); drawScreenHeader(d, TR("Timer"));
     const int cx = d.width() / 2;
     if (_task->isTimerRunning()) {
       char buf[16];
@@ -230,7 +230,7 @@ class ClockToolsScreen : public UIScreen {
   }
 
   int renderStopwatch(DisplayDriver& d) {
-    drawScreenHeader(d, TR("Stopwatch"));
+    headerPath().add(TR("Clock tools")); drawScreenHeader(d, TR("Stopwatch"));
     const int cx = d.width() / 2;
     char buf[16];
     bool tenths = !d.isEink() && _sw_running;   // tenths only on a fast panel
@@ -252,7 +252,7 @@ class ClockToolsScreen : public UIScreen {
   int renderCalendar(DisplayDriver& d) {
     struct tm t;
     if (!localTm(rtc_clock.getCurrentTime(), tzMinAt(_prefs, rtc_clock.getCurrentTime()), t) || t.tm_year < 120) {
-      drawScreenHeader(d, TR("Calendar"));
+      headerPath().add(TR("Clock tools")); drawScreenHeader(d, TR("Calendar"));
       d.drawTextCentered(d.width() / 2, d.height() / 2 - d.getLineHeight() / 2, TR("Clock not set"));
       return 60000;
     }
@@ -275,7 +275,7 @@ class ClockToolsScreen : public UIScreen {
     const int W = d.width(), lh = d.getLineHeight(), cw = d.getCharWidth();
     const int top = d.listStart();
     if (calendar::height(d, t) <= d.height() - top) {
-      drawScreenHeader(d, title);
+      headerPath().add(TR("Clock tools")); drawScreenHeader(d, title);
       const int gw = W < 28 * cw ? W : 28 * cw;   // as on the Clock page
       calendar::draw(d, (W - gw) / 2, top, gw, t, marked, false, now);
     } else {

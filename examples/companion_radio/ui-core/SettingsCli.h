@@ -100,6 +100,9 @@ static const Key KEYS[] = {
   K("display.language", ui_lang),
 #endif
   K("display.text.size", ui_text_scale), K("display.icon.size", ui_icon_scale),
+#ifdef EINK_BOLD_FONT
+  K("display.bold", ui_bold),
+#endif
   K("batt.display", batt_display_mode), K("display.signal", signal_show), K("batt.shutdown", low_batt_mv),
 #if BATT_LEARN
   K("batt.learn", batt_learn),

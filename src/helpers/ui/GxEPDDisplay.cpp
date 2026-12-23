@@ -114,7 +114,7 @@ void GxEPDDisplay::clear() {
 
 void GxEPDDisplay::setDisplayRotation(uint8_t rot) {
   display.setRotation(rot & 3);
-  setDimensions(display.width(), display.height());
+  setPanelSize(display.width(), display.height());
   updateLayout();
 }
 

@@ -998,6 +998,15 @@ void UITask::renderSosBadge() {
   d.setColor(UIColor::primary_txt);
 }
 
+// Where the screen showing sits in the menus, for its title (CRUMB_TITLES).
+const char* UITask::headerPathStart() const {
+  if (curr == settings || curr == tools_screen || curr == home || curr == splash) return "";
+  if (curr == messages_screen) return TR("Messages");
+  if (curr == dashboard_config || curr == batt_curve_screen) return TR("Settings");
+  if (curr == status_screen) return TR("Status");
+  return TR("Tools");
+}
+
 void UITask::setCurrScreen(UIScreen* c) {
   // Fail safe on a null target: a screen pointer left uninitialised (member
   // declared + navigator wired, but the `new XScreen()` line forgotten in
@@ -1954,6 +1963,9 @@ void UITask::loop() {
       _display->startFrame();
       _badge_in_bar = false;
       _kb.beginFrame();
+#ifdef CRUMB_TITLES
+      headerPath().set(headerPathStart());
+#endif
       int delay_millis = curr->render(*_display);
       if (_ob_edit || (oneButtonUi() && curr->editMode() == UIScreen::EDIT_VALUE)) renderEditCue();
       if (tabbar::endFrame(*_display) && delay_millis > 15) delay_millis = 15;   // a tab turn sliding
@@ -2606,6 +2618,9 @@ void UITask::applyUiScale() {
   if (!_node_prefs) return;
 #ifdef EINK_FONT_SCALE
   if (_display != NULL) _display->setUiScale(_node_prefs->ui_text_scale);
+#endif
+#ifdef EINK_BOLD_FONT
+  if (_display != NULL) _display->setBoldText(_node_prefs->ui_bold != 0);
 #endif
 #if STATUS_ICONS_SCALED
   statusIconScaleSetting() = _node_prefs->ui_icon_scale;

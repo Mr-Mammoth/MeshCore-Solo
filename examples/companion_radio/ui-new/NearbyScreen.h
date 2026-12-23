@@ -488,7 +488,7 @@ class NearbyScreen : public UIScreen, protected NearbyModel {
       _task->showAlert(alert, 1000);
       return;
     }
-    for (int s = 0; s < NodePrefs::FAVOURITES_COUNT; s++) {
+    for (int s = 0; s < NodePrefs::FAVOURITES_SHOWN; s++) {
       if (_task->isFavouriteSlotEmpty(s)) {
         _task->setFavouriteSlot(s, pub_key);
         the_mesh.savePrefs();
@@ -850,7 +850,12 @@ class NearbyScreen : public UIScreen, protected NearbyModel {
   // ── detail rendering ──────────────────────────────────────────────────────────
   void renderStoredDetail(DisplayDriver& display) {
     const Entry& e = _entries[_sel];
+#ifdef CRUMB_TITLES
+    headerPath().add(TR("Nodes"));
+    drawScreenHeader(display, e.name, -1, 0, true, ctxMenuOpen());
+#else
     display.drawInvertedHeader(e.name, true, ctxMenuOpen());
+#endif
     drawStoredFields(display, e, 0, display.listStart(), display.width(), display.height());
   }
 
@@ -1275,7 +1280,12 @@ class NearbyScreen : public UIScreen, protected NearbyModel {
     char label[32];
     if (e.name[0]) { strncpy(label, e.name, 31); label[31] = '\0'; }
     else           { snprintf(label, sizeof(label), "[%s]", i18n::tr(typeName(e.type))); }
+#ifdef CRUMB_TITLES
+    headerPath().add(TR("Nodes"));
+    drawScreenHeader(display, label, -1, 0, true, ctxMenuOpen());
+#else
     display.drawInvertedHeader(label, true, ctxMenuOpen());
+#endif
 
     char b64[48];
     pubKeyToBase64(e.pub_key, b64, sizeof(b64));

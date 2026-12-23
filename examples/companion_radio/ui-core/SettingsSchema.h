@@ -453,6 +453,9 @@ static const Setting ALL[] = {
 #ifdef EINK_FONT_SCALE
   MAP("Text size", "Bigger letters on a big panel", SEC_DISPLAY, ui_text_scale, TEXT_SCALE, optTextScale, applyDisplay),
 #endif
+#ifdef EINK_BOLD_FONT
+  SW("Bold text", "Heavier letters", SEC_DISPLAY, ui_bold, applyDisplay),
+#endif
 #ifdef STATUS_ICON_SCALE
   IDX("Icon size", "Home's status icons", SEC_DISPLAY, ui_icon_scale, NodePrefs::UI_ICON_SCALE_MAX + 1,
       optIconScale, applyDisplay),

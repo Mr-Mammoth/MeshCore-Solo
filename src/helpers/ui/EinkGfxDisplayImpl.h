@@ -15,21 +15,49 @@
 #endif
 #include "MiscFixedRenderer.h"
 #if EINK_LARGE_FONT == 2
+  // EINK_HEAVY_TEXT: the bold is the only font built in (it has every glyph of
+  // the regular), and Bold text switches the heavier drawing of it. Landscape
+  // builds only: the 6x9 for a portrait panel is left out too.
+  #ifdef EINK_HEAVY_TEXT
+    #include "MiscFixed9x15BFont.h"
+    #define EINK_LARGE_MONOFONT MiscFixed9x15B
+    #define EINK_SMALL_MONOFONT MiscFixed9x15B
+  #else
   #include "MiscFixed9x15Font.h"
   #define EINK_LARGE_MONOFONT MiscFixed9x15
+  #endif
+  #if defined(EINK_BOLD_FONT) && !defined(EINK_HEAVY_TEXT)
+    #include "MiscFixed9x15BFont.h"
+    #define EINK_BOLD_MONOFONT MiscFixed9x15B
+  #endif
 #else
   #include "MiscFixed8x13Font.h"
   #define EINK_LARGE_MONOFONT MiscFixed8x13
+  #ifdef EINK_BOLD_FONT
+    #include "MiscFixed8x13BFont.h"
+    #define EINK_BOLD_MONOFONT MiscFixed8x13B
+  #endif
+#endif
+
+#ifndef EINK_SMALL_MONOFONT
+  #define EINK_SMALL_MONOFONT MiscFixed
 #endif
 
 EinkGfxDisplay::EinkGfxDisplay(int w, int h, Adafruit_GFX& gfx)
-    : DisplayDriver(w, h), _gfx(gfx), _curr(UIColor::primary_txt), _font(&MiscFixed) {
+    : DisplayDriver(w, h), _gfx(gfx), _curr(UIColor::primary_txt), _font(&EINK_SMALL_MONOFONT) {
+  setPanelSize(w, h);
   updateLayout();
 }
 
 void EinkGfxDisplay::updateLayout() {
   const bool landscape = width() >= height();
-  _font = (EINK_LARGE_FONT && landscape) ? &EINK_LARGE_MONOFONT : &MiscFixed;
+  _font = (EINK_LARGE_FONT && landscape) ? &EINK_LARGE_MONOFONT : &EINK_SMALL_MONOFONT;
+#ifdef EINK_BOLD_MONOFONT
+  if (_bold && EINK_LARGE_FONT && landscape) _font = &EINK_BOLD_MONOFONT;   // same cell, so no screen lays out differently
+#endif
+#ifdef EINK_HEAVY_TEXT
+  s_misc_heavy = _bold;
+#endif
   _px = landscape ? EINK_FONT_PX : 1;
   if (_px_override && landscape) _px = _px_override;   // portrait screens are laid out for 1x
   _cell_w = miscFixedCellW(*_font);
@@ -69,15 +97,15 @@ void EinkGfxDisplay::print(const char* str) {
     _gfx.setFont(NULL);
     _gfx.setTextSize(BIG_TEXT_SCALE);
     _gfx.setTextColor(_curr);
-    _gfx.setCursor(_cx, _cy);
+    _gfx.setCursor(_cx + _ix, _cy + _iy);
     for (const char* p = str; *p; p++) _gfx.write((uint8_t)*p);
-    _cx = _gfx.getCursorX();
+    _cx = _gfx.getCursorX() - _ix;
     return;
   }
-  _gfx.setCursor(_cx, _cy);
+  _gfx.setCursor(_cx + _ix, _cy + _iy);
   miscFixedPrint(_gfx, str, _px * _text_sz, _curr, *_font);
-  _cx = _gfx.getCursorX();
-  _cy = _gfx.getCursorY();
+  _cx = _gfx.getCursorX() - _ix;
+  _cy = _gfx.getCursorY() - _iy;
 }
 
 uint16_t EinkGfxDisplay::getTextWidth(const char* str) {
@@ -92,11 +120,12 @@ uint16_t EinkGfxDisplay::getCodepointWidth(uint32_t cp) {
 
 void EinkGfxDisplay::fillRect(int x, int y, int w, int h) {
   mix<int>(x); mix<int>(y); mix<int>(w); mix<int>(h);
-  _gfx.fillRect(x, y, w, h, _curr);
+  _gfx.fillRect(x + _ix, y + _iy, w, h, _curr);
 }
 
 void EinkGfxDisplay::drawRect(int x, int y, int w, int h) {
   mix<int>(x); mix<int>(y); mix<int>(w); mix<int>(h);
+  x += _ix; y += _iy;
   _gfx.drawRect(x, y, w, h, _curr);
   if (_px >= 2 && w > 2 && h > 2) _gfx.drawRect(x + 1, y + 1, w - 2, h - 2, _curr);
 }
@@ -108,5 +137,5 @@ void EinkGfxDisplay::drawXbm(int x, int y, const uint8_t* bits, int w, int h) {
   for (int by = 0; by < h; by++)
     for (int bx = 0; bx < w; bx++)
       if (pgm_read_byte(bits + by * widthInBytes + bx / 8) & (0x80 >> (bx & 7)))
-        _gfx.drawPixel(x + bx, y + by, _curr);
+        _gfx.drawPixel(x + _ix + bx, y + _iy + by, _curr);
 }

@@ -438,7 +438,7 @@ inline bool MessagesScreen::inputChannelPick(char c) {
         } else {
           buildSlotLabels();
           _ctx_menu.begin(TR("Pick slot"), 3);
-          for (int s = 0; s < NodePrefs::FAVOURITES_COUNT; s++) _ctx_menu.addItem(_pin_slot_labels[s]);
+          for (int s = 0; s < NodePrefs::FAVOURITES_SHOWN; s++) _ctx_menu.addItem(_pin_slot_labels[s]);
           _pin_slot_ch_idx = ch_idx;
           _pin_picker_active = true;
           return true;   // list rebuild below would close the submenu

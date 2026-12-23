@@ -285,6 +285,7 @@ struct NodePrefsFields {
   static const uint8_t UI_TEXT_SCALE_MAX = 5, UI_ICON_SCALE_MAX = 8;
   uint8_t  ui_text_scale;
   uint8_t  ui_icon_scale;
+  uint8_t  ui_bold;              // 1: the bold font (Settings > Display > Bold text, EINK_BOLD_FONT builds)
   // The UI's language: an id from i18n/languages.txt, 0 = English. One this
   // build lacks shows English (i18n::setLanguage). The CLI stays English.
   uint8_t  ui_lang;
@@ -658,6 +659,13 @@ struct NodePrefsFields {
   //   FAV_KIND_CHANNEL — channel index in byte 0, rest zero. Never empty:
   //     channel 0 is all-zero, so emptiness is decided by the kind first.
   static const uint8_t FAVOURITES_COUNT = 6;
+  // The slots Home's Favourites page shows and the pin menus offer: all, or
+  // FAV_COLUMNS tall columns. The rest stay in the prefs, unused.
+#ifdef FAV_COLUMNS
+  static const uint8_t FAVOURITES_SHOWN = FAV_COLUMNS;
+#else
+  static const uint8_t FAVOURITES_SHOWN = FAVOURITES_COUNT;
+#endif
   static const uint8_t FAVOURITE_PREFIX_LEN = 6;
   static const uint8_t FAV_KIND_CONTACT = 0;
   static const uint8_t FAV_KIND_CHANNEL = 1;
@@ -1044,7 +1052,7 @@ class NodePrefs : public NodePrefsFields, public ConfigSerializer {
     s.def("lock_compact", lock_compact);
     s.def("rot", display_rotation); s.def("joy_rot", joystick_rotation);
     s.def("eink_full", eink_full_refresh_every); s.def("eink_sleep", eink_panel_sleep);
-    s.def("text_scale", ui_text_scale); s.def("icon_scale", ui_icon_scale);
+    s.def("text_scale", ui_text_scale); s.def("icon_scale", ui_icon_scale); s.def("bold", ui_bold);
     s.def("lang", ui_lang);
     s.def("pages", home_pages_mask); s.hex("dash", dashboard_fields);
     s.hex("order", page_order); s.def("order_set", page_order_set);
